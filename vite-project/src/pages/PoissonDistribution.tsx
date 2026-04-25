@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useDeferredValue, useTransition } from 'react';
 import * as echarts from 'echarts';
 import { SliderControl, EChartsChart } from '../components';
 import { generatePoissonData, calculateStatistics } from '../utils/probability';
@@ -7,12 +7,17 @@ import { generatePoissonData, calculateStatistics } from '../utils/probability';
 const PoissonDistribution: React.FC = () => {
   // 状态管理
   const [lambda, setLambda] = useState<number>(3); // 泊松分布参数 λ
-  
-  // 计算数据
+  const [isPending, startTransition] = useTransition();
+
+  // 使用 useDeferredValue 延迟计算密集型操作
+  // 这样滑块拖动时 UI 保持流畅，计算在后台进行
+  const deferredLambda = useDeferredValue(lambda);
+
+  // 计算数据 - 使用延迟值
   const chartData = useMemo(() => {
-    return generatePoissonData(lambda, 30);
-  }, [lambda]);
-  
+    return generatePoissonData(deferredLambda, 30);
+  }, [deferredLambda]);
+
   const statistics = useMemo(() => {
     return calculateStatistics(chartData);
   }, [chartData]);
@@ -21,10 +26,10 @@ const PoissonDistribution: React.FC = () => {
   const chartOption: echarts.EChartsOption = useMemo(() => {
     const xAxisData = chartData.map(item => item.x);
     const yAxisData = chartData.map(item => item.y);
-    
+
     // 找到概率最高的点，用于高亮显示
     const maxProbIndex = yAxisData.indexOf(Math.max(...yAxisData));
-    
+
     return {
       title: {
         text: '泊松分布概率质量函数',
@@ -120,7 +125,7 @@ const PoissonDistribution: React.FC = () => {
         y: Math.min(cumulative, 1) // 确保不超过 1
       };
     });
-    
+
     return {
       title: {
         text: '泊松分布累积分布函数',
@@ -188,6 +193,13 @@ const PoissonDistribution: React.FC = () => {
     };
   }, [chartData]);
 
+  // 使用 startTransition 包装状态更新，降低优先级
+  const handleLambdaChange = (newValue: number) => {
+    startTransition(() => {
+      setLambda(newValue);
+    });
+  };
+
   return (
     <div className="poisson-distribution">
       <div className="section-header">
@@ -202,18 +214,19 @@ const PoissonDistribution: React.FC = () => {
         {/* 控制面板 */}
         <div className="control-panel">
           <div className="panel-title">参数调节</div>
-          
+
           <SliderControl
             label="λ (Lambda) - 平均发生率"
             value={lambda}
             min={0.1}
             max={20}
             step={0.1}
-            onChange={setLambda}
+            onChange={handleLambdaChange}
             description="λ 表示单位时间内事件发生的平均次数。值越大，分布越接近正态分布。"
+            debounceMs={30}
           />
-          
-          <div className="statistics-panel">
+
+          <div className="statistics-panel" style={{ opacity: isPending ? 0.7 : 1 }}>
             <div className="panel-title">统计信息</div>
             <div className="statistics-grid">
               <div className="stat-item">
@@ -234,7 +247,7 @@ const PoissonDistribution: React.FC = () => {
               </div>
             </div>
           </div>
-          
+
           <div className="formula-panel">
             <div className="panel-title">数学公式</div>
             <div className="formula">
@@ -253,11 +266,11 @@ const PoissonDistribution: React.FC = () => {
         </div>
 
         {/* 图表区域 */}
-        <div className="chart-area">
+        <div className="chart-area" style={{ opacity: isPending ? 0.8 : 1 }}>
           <div className="chart-container">
             <EChartsChart option={chartOption} style={{ height: '450px', width: '100%' }} />
           </div>
-          
+
           <div className="chart-container">
             <EChartsChart option={cdfChartOption} style={{ height: '450px', width: '100%' }} />
           </div>

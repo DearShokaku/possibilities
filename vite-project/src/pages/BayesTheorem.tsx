@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useDeferredValue, useTransition, useCallback } from 'react';
 import * as echarts from 'echarts';
 import { SliderControl, EChartsChart } from '../components';
 import { bayesTheorem, generateBayesGridData, generateBayesUpdateData } from '../utils/probability';
@@ -9,38 +9,45 @@ const BayesTheorem: React.FC = () => {
   // 状态管理
   const [prior, setPrior] = useState<number>(0.01); // 先验概率 P(A)
   const [truePositiveRate, setTruePositiveRate] = useState<number>(0.99); // 真阳性率 P(B|A)
-  const [falsePositiveRate, setFalsePositiveRate] = useState<number>(0.05); // 假阳性率 P(B|¬A)
+  const [falsePositiveRate, setFalsePositiveRate] = useState<number>(0.05); // 假阳性率 P(B|非A)
   const [numObservations, setNumObservations] = useState<number>(10); // 观察次数
+  const [isPending, startTransition] = useTransition();
 
-  // 计算贝叶斯结果
+  // 使用 useDeferredValue 延迟计算密集型操作
+  const deferredPrior = useDeferredValue(prior);
+  const deferredTruePositiveRate = useDeferredValue(truePositiveRate);
+  const deferredFalsePositiveRate = useDeferredValue(falsePositiveRate);
+  const deferredNumObservations = useDeferredValue(numObservations);
+
+  // 计算贝叶斯结果 - 使用延迟值
   const bayesResult: BayesResult = useMemo(() => {
-    return bayesTheorem(prior, truePositiveRate, falsePositiveRate);
-  }, [prior, truePositiveRate, falsePositiveRate]);
+    return bayesTheorem(deferredPrior, deferredTruePositiveRate, deferredFalsePositiveRate);
+  }, [deferredPrior, deferredTruePositiveRate, deferredFalsePositiveRate]);
 
   // 计算后验概率网格数据
   const gridData = useMemo(() => {
-    return generateBayesGridData(truePositiveRate, falsePositiveRate);
-  }, [truePositiveRate, falsePositiveRate]);
+    return generateBayesGridData(deferredTruePositiveRate, deferredFalsePositiveRate);
+  }, [deferredTruePositiveRate, deferredFalsePositiveRate]);
 
   // 计算更新数据
   const updateData = useMemo(() => {
     return generateBayesUpdateData(
-      prior,
-      truePositiveRate,
-      falsePositiveRate,
-      numObservations,
+      deferredPrior,
+      deferredTruePositiveRate,
+      deferredFalsePositiveRate,
+      deferredNumObservations,
       true
     );
-  }, [prior, truePositiveRate, falsePositiveRate, numObservations]);
+  }, [deferredPrior, deferredTruePositiveRate, deferredFalsePositiveRate, deferredNumObservations]);
 
   // 贝叶斯网格图表配置
   const gridChartOption: echarts.EChartsOption = useMemo(() => {
     const xAxisData = gridData.map(item => (item.prior * 100).toFixed(0));
     const posteriorData = gridData.map(item => item.posterior);
-    
+
     // 找到当前先验概率对应的点
-    const currentPriorIndex = Math.round(prior * 100);
-    
+    const currentPriorIndex = Math.round(deferredPrior * 100);
+
     return {
       title: {
         text: '先验概率 vs 后验概率',
@@ -116,7 +123,7 @@ const BayesTheorem: React.FC = () => {
             data: [
               {
                 name: '当前值',
-                coord: [(prior * 100).toFixed(0), bayesResult.posterior],
+                coord: [(deferredPrior * 100).toFixed(0), bayesResult.posterior],
                 value: `后验: ${(bayesResult.posterior * 100).toFixed(2)}%`,
                 itemStyle: {
                   color: '#aa3bff'
@@ -139,13 +146,13 @@ const BayesTheorem: React.FC = () => {
         }
       ]
     };
-  }, [gridData, prior, bayesResult]);
+  }, [gridData, deferredPrior, bayesResult]);
 
   // 贝叶斯更新图表配置
   const updateChartOption: echarts.EChartsOption = useMemo(() => {
     const xAxisData = updateData.map(item => item.observation);
     const posteriorData = updateData.map(item => item.posterior);
-    
+
     return {
       title: {
         text: '贝叶斯更新过程',
@@ -228,15 +235,15 @@ const BayesTheorem: React.FC = () => {
 
   // 概率饼图配置
   const pieChartOption: echarts.EChartsOption = useMemo(() => {
-    const trueNegativeRate = 1 - falsePositiveRate;
-    const priorNegative = 1 - prior;
-    
+    const trueNegativeRate = 1 - deferredFalsePositiveRate;
+    const priorNegative = 1 - deferredPrior;
+
     // 计算四种情况的概率
-    const truePositive = truePositiveRate * prior;
-    const falsePositive = falsePositiveRate * priorNegative;
+    const truePositive = deferredTruePositiveRate * deferredPrior;
+    const falsePositive = deferredFalsePositiveRate * priorNegative;
     const trueNegative = trueNegativeRate * priorNegative;
-    const falseNegative = (1 - truePositiveRate) * prior;
-    
+    const falseNegative = (1 - deferredTruePositiveRate) * deferredPrior;
+
     return {
       title: {
         text: '测试结果概率分布',
@@ -306,7 +313,32 @@ const BayesTheorem: React.FC = () => {
         }
       ]
     };
-  }, [prior, truePositiveRate, falsePositiveRate]);
+  }, [deferredPrior, deferredTruePositiveRate, deferredFalsePositiveRate]);
+
+  // 使用 startTransition 包装状态更新
+  const handlePriorChange = useCallback((newValue: number) => {
+    startTransition(() => {
+      setPrior(newValue);
+    });
+  }, []);
+
+  const handleTruePositiveRateChange = useCallback((newValue: number) => {
+    startTransition(() => {
+      setTruePositiveRate(newValue);
+    });
+  }, []);
+
+  const handleFalsePositiveRateChange = useCallback((newValue: number) => {
+    startTransition(() => {
+      setFalsePositiveRate(newValue);
+    });
+  }, []);
+
+  const handleNumObservationsChange = useCallback((newValue: number) => {
+    startTransition(() => {
+      setNumObservations(newValue);
+    });
+  }, []);
 
   return (
     <div className="bayes-theorem">
@@ -322,50 +354,54 @@ const BayesTheorem: React.FC = () => {
         {/* 控制面板 */}
         <div className="control-panel">
           <div className="panel-title">参数调节</div>
-          
+
           <SliderControl
             label="先验概率 P(A)"
             value={prior}
             min={0.001}
             max={0.999}
             step={0.001}
-            onChange={setPrior}
+            onChange={handlePriorChange}
             unit=""
             description="P(A) 是在获得任何证据之前，事件 A 发生的初始概率。"
+            debounceMs={30}
           />
-          
+
           <SliderControl
             label="真阳性率 P(B|A)"
             value={truePositiveRate}
             min={0.01}
             max={0.999}
             step={0.001}
-            onChange={setTruePositiveRate}
+            onChange={handleTruePositiveRateChange}
             description="P(B|A) 是在事件 A 发生的情况下，观察到证据 B 的概率（灵敏度）。"
+            debounceMs={30}
           />
-          
+
           <SliderControl
             label="假阳性率 P(B|非A)"
             value={falsePositiveRate}
             min={0.001}
             max={0.5}
             step={0.001}
-            onChange={setFalsePositiveRate}
+            onChange={handleFalsePositiveRateChange}
             description="P(B|非A) 是在事件 A 不发生的情况下，错误地观察到证据 B 的概率。"
+            debounceMs={30}
           />
-          
+
           <SliderControl
             label="模拟测试次数"
             value={numObservations}
             min={1}
             max={30}
             step={1}
-            onChange={setNumObservations}
+            onChange={handleNumObservationsChange}
             description="用于展示随着证据积累，后验概率如何变化。"
+            debounceMs={0}
           />
-          
+
           {/* 结果面板 */}
-          <div className="result-panel">
+          <div className="result-panel" style={{ opacity: isPending ? 0.7 : 1 }}>
             <div className="panel-title">计算结果</div>
             <div className="result-grid">
               <div className="result-item highlight">
@@ -386,7 +422,7 @@ const BayesTheorem: React.FC = () => {
               </div>
             </div>
           </div>
-          
+
           {/* 公式面板 */}
           <div className="formula-panel">
             <div className="panel-title">数学公式</div>
@@ -406,16 +442,16 @@ const BayesTheorem: React.FC = () => {
         </div>
 
         {/* 图表区域 */}
-        <div className="chart-area">
+        <div className="chart-area" style={{ opacity: isPending ? 0.8 : 1 }}>
           <div className="chart-container">
             <EChartsChart option={gridChartOption} style={{ height: '450px', width: '100%' }} />
           </div>
-          
+
           <div className="chart-row">
             <div className="chart-container half">
               <EChartsChart option={updateChartOption} style={{ height: '450px', width: '100%' }} />
             </div>
-            
+
             <div className="chart-container half">
               <EChartsChart option={pieChartOption} style={{ height: '450px', width: '100%' }} />
             </div>
@@ -427,4 +463,3 @@ const BayesTheorem: React.FC = () => {
 };
 
 export default BayesTheorem;
-

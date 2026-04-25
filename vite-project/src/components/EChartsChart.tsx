@@ -1,5 +1,5 @@
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 import * as echarts from 'echarts';
 
 interface EChartsChartProps {
@@ -7,16 +7,31 @@ interface EChartsChartProps {
   style?: React.CSSProperties;
   className?: string;
   theme?: string;
+  notMerge?: boolean;
+  lazyUpdate?: boolean;
 }
 
 const EChartsChart: React.FC<EChartsChartProps> = ({
   option,
   style = { height: '400px', width: '100%' },
   className = '',
-  theme
+  theme,
+  notMerge = false,
+  lazyUpdate = true
 }) => {
   const chartRef = useRef<HTMLDivElement>(null);
   const chartInstanceRef = useRef<echarts.ECharts | null>(null);
+  const resizeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  // 防抖的 resize 函数
+  const debouncedResize = useCallback(() => {
+    if (resizeTimeoutRef.current) {
+      clearTimeout(resizeTimeoutRef.current);
+    }
+    resizeTimeoutRef.current = setTimeout(() => {
+      chartInstanceRef.current?.resize();
+    }, 100);
+  }, []);
 
   // 初始化图表
   useEffect(() => {
@@ -25,34 +40,30 @@ const EChartsChart: React.FC<EChartsChartProps> = ({
     // 创建图表实例
     chartInstanceRef.current = echarts.init(chartRef.current, theme);
 
-    // 窗口大小变化时重新调整图表
-    const handleResize = () => {
-      chartInstanceRef.current?.resize();
-    };
-
-    window.addEventListener('resize', handleResize);
+    // 窗口大小变化时重新调整图表（带防抖）
+    window.addEventListener('resize', debouncedResize);
 
     // 清理函数
     return () => {
-      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('resize', debouncedResize);
+      if (resizeTimeoutRef.current) {
+        clearTimeout(resizeTimeoutRef.current);
+      }
       chartInstanceRef.current?.dispose();
       chartInstanceRef.current = null;
     };
-  }, [theme]);
+  }, [theme, debouncedResize]);
 
-  // 更新图表配置
+  // 更新图表配置 - 仅调用 setOption，不调用 resize
+  // resize 只在窗口大小实际变化时需要
   useEffect(() => {
     if (!chartInstanceRef.current || !option) return;
 
-    // 设置图表选项
     chartInstanceRef.current.setOption(option, {
-      notMerge: false,
-      lazyUpdate: true
+      notMerge,
+      lazyUpdate
     });
-
-    // 调整大小以确保图表正确显示
-    chartInstanceRef.current.resize();
-  }, [option]);
+  }, [option, notMerge, lazyUpdate]);
 
   return (
     <div
